@@ -403,7 +403,7 @@ class Tema {
         try return DllCall("dwmapi\DwmSetWindowAttribute", "ptr", h, "int", atr, "uint*", v, "int", 4, "int")
         return -1
     }
-    static win := false, porque := ""
+    static win := false, porque := "", velo := false, opacoBase := false
     static UsaWindows() => this.material = "HyperGlass" && this.win
     static SinTransp() => !RegRead("HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1)
     static Aplica(h) {
@@ -414,10 +414,10 @@ class Tema {
             this.plano := true
         ; HyperGlass con el motor de Windows: el desenfoque lo pone Windows, con la placa de video. En Windows 11 22H2
         ; o más nuevo, su acrílico; antes, el de Windows 10 si este programa lo tiene. Si no, el vidrio propio
-        this.win := m = "HyperGlass" && this.vidrioWin && this.motor = "Automático" && !this.SinTransp() && (comp >= 22621 || comp >= 17134 && this.HasMethod("Compo"))
+        this.win := m = "HyperGlass" && this.vidrioWin && this.motor != "Fondo de pantalla" && !this.SinTransp() && (comp >= 22621 || comp >= 17134 && this.HasMethod("Compo"))
         this.porque := !this.vidrioWin ? "" : this.win ? (comp >= 22621 ? "Acrílico de Windows 11 (compilación " comp ")" : "Acrílico de Windows 10 (compilación " comp ")")
             : this.SinTransp() ? "Los efectos de transparencia de Windows están apagados: se usa el propio"
-            : this.motor != "Automático" ? "El origen del efecto no está en Automático: se usa el propio"
+            : this.motor = "Fondo de pantalla" ? "El origen del efecto es el fondo de pantalla: se usa el propio"
             : "Esta versión de Windows (compilación " comp ") no lo tiene: se usa el propio"
         this.Arma(), d := this.P.oscuro
         this.Dwm(h, 20, d), this.Dwm(h, 33, 2)              ; barra oscura, esquinas redondeadas
@@ -428,7 +428,7 @@ class Tema {
         entera := false
         ; HyperGlass con el motor de Windows: el desenfoque lo pone Windows (con la placa de video). Si Windows
         ; no muestra transparencias, o es muy viejo, usa el vidrio propio
-        this.falso := m != "Sólido" && (this.motor = "Fondo de pantalla" || this.motor = "Automático" && m = "HyperGlass" && !this.win)
+        this.falso := m != "Sólido" && (this.motor = "Fondo de pantalla" || m = "HyperGlass" && !this.win)
         if (this.falso || this.plano)
             tipo := 0, m := ""
         if (this.win && comp >= 22621)                      ; Windows 11: su propio acrílico, detrás de toda la ventana
@@ -445,16 +445,19 @@ class Tema {
             else
                 this.opaco := !this.falso                   ; Windows sin este material: fondo sólido
         }
-        this.entera := entera, this.Margen(h)
+        this.entera := entera, this.opacoBase := this.opaco
+        if (entera && this.velo)
+            this.opaco := true
+        this.Margen(h)
         DllCall("SendMessageW", "ptr", h, "uint", 0x86, "ptr", 1, "ptr", -1)     ; activa: si no, Windows pinta el material gris liso
         if (h = App.hwnd)
             Papel.Afinidad(h), App.PonPincel()
     }
     static entera := false
-    static Margen(h) {                                      ; el material de Windows va detrás de toda la ventana
+    static Margen(h) {                                      ; el material de Windows va detrás de toda la ventana (menos con el velo)
         mg := Buffer(16, 0)
         loop 4
-            NumPut("int", this.entera ? -1 : A_Index = 3 ? 1 : 0, mg, (A_Index - 1) * 4)
+            NumPut("int", this.entera && !this.velo ? -1 : A_Index = 3 ? 1 : 0, mg, (A_Index - 1) * 4)
         try DllCall("dwmapi\DwmExtendFrameIntoClientArea", "ptr", h, "ptr", mg)
     }
 }
@@ -1170,7 +1173,7 @@ class Rueda {
             this.Prepara()
     }
     static Puede(k) => k = "ajus" && App.vista = "ajus" && !App.pintando && !App.pop && !(App.HasOwnProp("dlg") && App.dlg) && App.avisoT = ""
-        && Tema.material != "HyperGlass" && Gfx.g && App.escUsada = Gfx.esc && App.lim.Has(k) && App.lim[k].max > 0
+        && !(Tema.material = "HyperGlass" && !Tema.win) && Gfx.g && App.escUsada = Gfx.esc && App.lim.Has(k) && App.lim[k].max > 0
     static Suelta() {
         if (t := this.tira)
             this.tira := 0, DllCall("gdiplus\GdipDeleteGraphics", "ptr", t.g), DllCall("gdiplus\GdipDisposeImage", "ptr", t.bmp), DllCall("SelectObject", "ptr", t.hdc, "ptr", t.viejo), DllCall("DeleteObject", "ptr", t.hbm), DllCall("DeleteDC", "ptr", t.hdc)
@@ -1219,7 +1222,7 @@ class Rueda {
             return false
         Critical
         t := this.tira, L := App.lim[k], e := Gfx.esc, sc := Round(App.scr[k] * e)
-        x := Ceil((L.x + 12) * e), y := Round(L.y * e), w := Round((L.x + L.w) * e) - x, h := Round((L.y + L.h) * e) - y
+        x := Ceil((L.x + 12) * e), y := Floor(L.y * e), w := Round((L.x + L.w) * e) - x, h := Round((L.y + L.h) * e) - y
         DllCall("gdiplus\GdipFlush", "ptr", Gfx.g, "int", 1)
         DllCall("BitBlt", "ptr", Gfx.hdc, "int", x, "int", y, "int", w, "int", h, "ptr", t.hdc, "int", x, "int", y + sc, "uint", 0xCC0020)
         DllCall("GdiFlush")
@@ -1432,7 +1435,7 @@ class LenguaEn {
         m["Windows no muestra transparencias: se usa el propio"] := "Windows isn't showing transparency: the app's own glass is used"
         m["Propio: todos los ajustes, quieto al arrastrar"] := "Own: all settings, still while dragging"
         m["Los efectos de transparencia de Windows están apagados: se usa el propio"] := "Windows transparency effects are off: the app's own glass is used"
-        m["El origen del efecto no está en Automático: se usa el propio"] := "The effect source isn't Automatic: the app's own glass is used"
+        m["El origen del efecto es el fondo de pantalla: se usa el propio"] := "The effect source is the wallpaper: the app's own glass is used"
         m["Acrílico en gris liso, sin transparencia"] := "Acrylic in plain gray, no transparency"
         m["Primero detené la grabación"] := "Stop the recording first"
         m["Esperá a que termine de guardarse"] := "Wait until it finishes saving"
@@ -2484,6 +2487,7 @@ class App {
                 d.cuartos.Push({t: t, mm: G(j["minutely_15"], "precipitation", i)})
         d.dias := []
         for i, t in dd["time"]
+            if (G(dd, "temperature_2m_max", i) != "" && G(dd, "temperature_2m_min", i) != "")     ; los últimos días a veces llegan vacíos
             d.dias.Push({t: t, cod: G(dd, "weather_code", i), max: G(dd, "temperature_2m_max", i), min: G(dd, "temperature_2m_min", i), prob: G(dd, "precipitation_probability_max", i)
                 , mm: G(dd, "precipitation_sum", i), sale: G(dd, "sunrise", i), pone: G(dd, "sunset", i), uv: G(dd, "uv_index_max", i), viento: G(dd, "wind_speed_10m_max", i)
                 , rafaga: G(dd, "wind_gusts_10m_max", i), rumbo: G(dd, "wind_direction_10m_dominant", i), sol: G(dd, "sunshine_duration", i), luz: G(dd, "daylight_duration", i), hlluvia: G(dd, "precipitation_hours", i), smax: G(dd, "apparent_temperature_max", i), smin: G(dd, "apparent_temperature_min", i)})
@@ -2890,6 +2894,13 @@ class App {
             return
         if (w = 1) {                                        ; SIZE_MINIMIZED
             this.minimizada := true, this.copiaCompleta := false
+            if (this.Vela() && Gfx.g && !this.pintando) {   ; la imagen de vuelta ya sale con el fondo liso
+                this.pintando := true
+                try
+                    this.Renderiza(Gfx.w, Gfx.h)
+                finally
+                    this.pintando := false
+            }
             return
         }
         if (w != 0 && w != 2)
@@ -2901,6 +2912,8 @@ class App {
             this.PresentaYa()
         if this.tapaVuelta
             this.TerminaVuelta()
+        if (Tema.velo && !this.abriendo)
+            this.DesvelaLuego()
     }
     static MDpi(w, l, m, h) {
         if !this.Mia(h)
@@ -3087,6 +3100,32 @@ class App {
     ; Conservar WS_CAPTION permite pedir las animaciones de Windows. El marco
     ; queda a cargo de MCalcula y MZona durante toda la vida de la ventana.
     static abriendo := false, minimizada := false, copiaCompleta := false
+    static fDesvela := ""
+    static Vela() {                                         ; fondo liso hasta que el acrílico de Windows esté listo
+        if (!Tema.entera || Tema.velo)
+            return false
+        Tema.velo := true, Tema.opaco := true, Tema.Margen(this.hwnd), this.sucio := "todo"
+        return true
+    }
+    static Desvela(*) {
+        if (!Tema.velo || this.minimizada || DllCall("IsIconic", "ptr", this.hwnd))
+            return
+        Tema.velo := false, Tema.opaco := Tema.opacoBase, Tema.Margen(this.hwnd)
+        if !this.fFunde
+            this.fFunde := ObjBindMethod(this, "Funde")
+        this.fundido := 1, this.fundT := A_TickCount, this.Refresca(), SetTimer(this.fFunde, -16)
+    }
+    static DesvelaLuego() {
+        if !this.fDesvela
+            this.fDesvela := ObjBindMethod(this, "Desvela")
+        SetTimer(this.fDesvela, -350)
+    }
+    static fundido := 0, fundT := 0, fFunde := 0
+    static Funde(*) {                                       ; el fondo liso se va de a poco y aparece el material de Windows
+        this.fundido := Max(0, 1 - (A_TickCount - this.fundT) / 220), this.Refresca()
+        if (this.fundido > 0)
+            SetTimer(this.fFunde, -16)
+    }
     static AlternaAnim() {
         this.animV := !this.animV
         Tema.Dwm(this.hwnd, 3, !this.animV)
@@ -3112,6 +3151,10 @@ class App {
         h := this.hwnd
         if (this.pintando || DllCall("IsIconic", "ptr", h)) {
             SetTimer(this.fTermina, -15)
+            return
+        }
+        if Tema.falso {                                     ; vidrio propio: su pintado ya es completo
+            this.PresentaYa(), this.Espera("vidrio propio")
             return
         }
         this.PresentaYa()                                   ; dibuja lo que falte, sin borrar
@@ -3191,7 +3234,7 @@ class App {
         Critical
         this.abriendo := true, this.copiaCompleta := false
         try {
-            Tema.Dwm(h, 3, 1), this.Cubre(true)
+            Tema.Dwm(h, 3, 1), this.Cubre(true), this.Vela()
             this.Medida(&pw, &ph)
             if (!maximizada && pw > 0 && ph > 0 && !this.pintando) {
                 this.pintando := true, this.sucio := "todo"
@@ -3218,6 +3261,8 @@ class App {
         } finally {
             this.abriendo := false
             this.Cubre(false), Tema.Dwm(h, 3, !this.animV)
+            if Tema.velo
+                this.DesvelaLuego()
             Critical(antes)
         }
     }
@@ -3245,7 +3290,7 @@ class App {
         ; Sin valor entero para que DefWindowProc envíe WM_SIZE y WM_MOVE.
     }
     static CopiaPrevia(h, prestado := 0) {
-        if (this.copiaCompleta || this.pintando || !Gfx.g || this.escUsada != Gfx.esc)
+        if (this.copiaCompleta || this.pintando || !Gfx.g || Tema.falso || this.escUsada != Gfx.esc)
             return false
         if (DllCall("IsIconic", "ptr", h) || !DllCall("IsWindowVisible", "ptr", h))
             return false
@@ -3260,8 +3305,7 @@ class App {
             tipo := DllCall("GetClipBox", "ptr", dc, "ptr", r)
             if (tipo < 2)
                 return false
-            de := Tema.falso ? Papel.Junta(0, 0, pw, ph) : Gfx.hdc
-            if (!de || !DllCall("BitBlt", "ptr", dc, "int", 0, "int", 0, "int", pw, "int", ph, "ptr", de, "int", 0, "int", 0, "uint", 0xCC0020))
+            if !DllCall("BitBlt", "ptr", dc, "int", 0, "int", 0, "int", pw, "int", ph, "ptr", Gfx.hdc, "int", 0, "int", 0, "uint", 0xCC0020)
                 return false
             DllCall("GdiFlush")
             this.copiaCompleta := tipo = 2 && !NumGet(r, 0, "int64") && NumGet(r, 8, "int") = pw && NumGet(r, 12, "int") = ph
@@ -3797,9 +3841,11 @@ class App {
             this.Clip(zona*)
         DllCall("gdiplus\GdipSetTextRenderingHint", "ptr", Gfx.g, "int", Gfx.Suavizado())
         Gfx.Limpia(Tema.opaco ? (P.fondo | 0xFF000000) : P.fondo)
+        if (this.fundido > 0 && !Tema.opaco)
+            Gfx.Caja(0, 0, W, H, 0, (Round(this.fundido * 255) << 24) | (P.fondo & 0xFFFFFF))
         vidrio := Tema.material = "HyperGlass" && !Tema.opaco
         if vidrio
-            Gfx.Degrade(0, 0, W, 130, 0, P.oscuro ? 0x20FFFFFF : 0x50FFFFFF, 0x00FFFFFF)
+            Gfx.Degrade(0, 0, W, this.vista = "ajus" ? 43 : 130, 0, P.oscuro ? 0x20FFFFFF : 0x50FFFFFF, 0x00FFFFFF)   ; en Ajustes, solo la barra: si no, al deslizar se veía una franja
         Cielo.Sol(23, 21, 9, P.acento), Gfx.Texto(this.nombre, 40, 4, 260, 34, 13, P.texto, 0, "n")
         for q in [["w.cerrar", "cerrar", () => this.Cierra()], ["w.max", DllCall("IsZoomed", "ptr", this.hwnd) ? "rest" : "maxi", 0], ["w.min", "min", () => this.Estado(6)]] {
             x := W - 44 * A_Index
@@ -3943,10 +3989,10 @@ class App {
         ; detalles
         hi := this.Desde(d), hh := d.horas.Length >= hi ? d.horas[hi] : 0
         L := [["viento", "Viento", this.VientoT(d.cur.viento) " " this.Rumbo(d.cur.rumbo), d.cur.rafaga != "" ? Format(Tr("Ráfagas de {}"), this.VientoT(d.cur.rafaga)) : ""]
-            , ["gota", "Humedad", Round(d.cur.hum) " %", Format(Tr("Presión {} hPa"), Round(d.cur.presion))]
+            , ["gota", "Humedad", this.Rd(d.cur.hum) " %", Format(Tr("Presión {} hPa"), this.Rd(d.cur.presion))]
             , ["paraguas", "Lluvia hoy", hoy && hoy.prob != "" ? hoy.prob " %" : "–", hoy && hoy.mm != "" ? this.LluviaT(hoy.mm) : ""]
             , ["sol", "Índice UV", hoy && hoy.uv != "" ? Round(hoy.uv) : "–", hoy && hoy.uv != "" ? Tr(this.UvT(hoy.uv)) : ""]
-            , ["nube", "Nubes", Round(d.cur.nubes) " %", hh && hh.vis != "" ? Format(Tr("Visibilidad {} km"), Round(hh.vis / 1000)) : ""]
+            , ["nube", "Nubes", this.Rd(d.cur.nubes) " %", hh && hh.vis != "" ? Format(Tr("Visibilidad {} km"), Round(hh.vis / 1000)) : ""]
             , ["amanece", "Sol", hoy ? this.HoraT(hoy.sale) : "–", hoy ? Format(Tr("Se pone a las {}"), this.HoraT(hoy.pone)) : ""]]
         n := cw >= 1100 ? 6 : cw >= 540 ? 3 : 2, tw := (cw - (n - 1) * 10) / n, th := 88
         for i, q in L {
@@ -4208,6 +4254,7 @@ class App {
             Gfx.Texto(e[2], lx, y, Gfx.Mide(e[2], 11.5) + 4, 24, 11.5, P.texto3), lx += Gfx.Mide(e[2], 11.5) + 18
         }
     }
+    static Rd(v) => v = "" ? "–" : Round(v)                ; un dato que no llegó no rompe la pantalla
     static UvT(u) => u < 3 ? "Bajo" : u < 6 ? "Moderado" : u < 8 ? "Alto" : u < 11 ? "Muy alto" : "Extremo"
     static ColorT(t) {                                      ; azul el frío, naranja el calor
         static L := [[-5, 0x5B8DEF], [8, 0x4FB3E8], [16, 0x6CCB8F], [24, 0xF2C14E], [32, 0xF08A3C], [40, 0xE5484D]]
@@ -4260,10 +4307,10 @@ class App {
         yy := this.Cabecera(c, d, x, yy, w)
         q := this.Aqi(a.eu)
         this.Tarjeta(xi, yy, cw, 140)
-        Gfx.Punto(xi + 70, yy + 70, 46, 0xFF000000 | q[2]), Gfx.TextoC(Round(a.eu), xi + 24, yy + 46, 92, 48, 30, 0xFF101010, 1, "s")
+        Gfx.Punto(xi + 70, yy + 70, 46, 0xFF000000 | q[2]), Gfx.TextoC(this.Rd(a.eu), xi + 24, yy + 46, 92, 48, 30, 0xFF101010, 1, "s")
         Gfx.Texto(q[1], xi + 140, yy + 30, cw - 160, 34, 22, P.texto, 0, "s", true)
         Gfx.Texto(q[3], xi + 140, yy + 66, cw - 160, 22, 13, P.texto2, 0, "n", true)
-        Gfx.TextoC(Format(Tr("Índice europeo (0 a 100+)  ·  Índice de EE. UU.: {}"), Round(a.us)), xi + 140, yy + 92, cw - 160, 20, 12, P.texto3, 0, "n", true)
+        Gfx.TextoC(Format(Tr("Índice europeo (0 a 100+)  ·  Índice de EE. UU.: {}"), this.Rd(a.us)), xi + 140, yy + 92, cw - 160, 20, 12, P.texto3, 0, "n", true)
         yy += 154
         Gfx.Texto("Contaminantes", xi, yy, cw, 26, 15, P.texto, 0, "s"), yy += 34
         L := [["PM2.5", a.pm25, "µg/m³", "Partículas finas"], ["PM10", a.pm10, "µg/m³", "Partículas"], ["O₃", a.o3, "µg/m³", "Ozono"], ["NO₂", a.no2, "µg/m³", "Dióxido de nitrógeno"], ["SO₂", a.so2, "µg/m³", "Dióxido de azufre"], ["CO", a.co, "µg/m³", "Monóxido de carbono"]]

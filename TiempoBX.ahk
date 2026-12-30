@@ -3114,10 +3114,6 @@ class App {
             SetTimer(this.fTermina, -15)
             return
         }
-        if Tema.falso {                                     ; vidrio propio: su pintado ya es completo
-            this.PresentaYa(), this.Espera("vidrio propio")
-            return
-        }
         this.PresentaYa()                                   ; dibuja lo que falte, sin borrar
         for c in WinGetControlsHwnd(h)                      ; el texto (RichEdit) se pinta solo: que lo haga ya
             if DllCall("IsWindowVisible", "ptr", c)
@@ -3249,7 +3245,7 @@ class App {
         ; Sin valor entero para que DefWindowProc envíe WM_SIZE y WM_MOVE.
     }
     static CopiaPrevia(h, prestado := 0) {
-        if (this.copiaCompleta || this.pintando || !Gfx.g || Tema.falso || this.escUsada != Gfx.esc)
+        if (this.copiaCompleta || this.pintando || !Gfx.g || this.escUsada != Gfx.esc)
             return false
         if (DllCall("IsIconic", "ptr", h) || !DllCall("IsWindowVisible", "ptr", h))
             return false
@@ -3264,7 +3260,8 @@ class App {
             tipo := DllCall("GetClipBox", "ptr", dc, "ptr", r)
             if (tipo < 2)
                 return false
-            if !DllCall("BitBlt", "ptr", dc, "int", 0, "int", 0, "int", pw, "int", ph, "ptr", Gfx.hdc, "int", 0, "int", 0, "uint", 0xCC0020)
+            de := Tema.falso ? Papel.Junta(0, 0, pw, ph) : Gfx.hdc
+            if (!de || !DllCall("BitBlt", "ptr", dc, "int", 0, "int", 0, "int", pw, "int", ph, "ptr", de, "int", 0, "int", 0, "uint", 0xCC0020))
                 return false
             DllCall("GdiFlush")
             this.copiaCompleta := tipo = 2 && !NumGet(r, 0, "int64") && NumGet(r, 8, "int") = pw && NumGet(r, 12, "int") = ph

@@ -1,0 +1,129 @@
+# Compila el programa y su instalador desde el código de este repositorio y, si está activado,
+# los firma con SignPath (firma gratis de SignPath Foundation). Se corre a mano desde la pestaña
+# Actions → «Compilar y firmar» → «Run workflow».
+name: Compilar y firmar
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versión, igual que en el .ahk (por ejemplo 1.0.0)"
+        required: true
+      firmar:
+        description: "Firmar con SignPath"
+        type: boolean
+        default: true
+      publicar:
+        description: "Subir el instalador a la release (se crea como borrador si no existe)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  APP: TiempoBX
+  ICONO: TiempoBX.ico
+  AHK_VERSION: "2.0.35"
+  AHK_SHA256: d7f5b40cfadcdab20cf3f1534d0a27bc7cc1a269731e4c4dad8525ca018f1e45
+  AHK2EXE: Ahk2Exe1.1.37.02a2
+  AHK2EXE_SHA256: c29b8c3a5124850d79fc9e66e2ca79677c377d7f31631ad3022ba159c5d9e3be
+  SIGNPATH_PROYECTO: Tiempo-BX
+  SIGNPATH_POLITICA: release-signing
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Revisar que la versión coincida con el .ahk
+        shell: pwsh
+        run: |
+          foreach ($f in "$env:APP.ahk", "$env:APP-Instalador.ahk") {
+            $t = Get-Content $f -Raw
+            if ($t -notmatch "Set(File)?Version ${{ inputs.version }}\b") { throw "$f no dice la versión ${{ inputs.version }}" }
+          }
+
+      - name: Bajar AutoHotkey y Ahk2Exe
+        shell: pwsh
+        run: |
+          # la versión oficial publicada en GitHub (autohotkey.com no deja bajar desde servidores)
+          Invoke-WebRequest "https://github.com/AutoHotkey/AutoHotkey/releases/download/v$env:AHK_VERSION/AutoHotkey_$env:AHK_VERSION.zip" -OutFile ahk.zip
+          if ((Get-FileHash ahk.zip -Algorithm SHA256).Hash -ne $env:AHK_SHA256) { throw "AutoHotkey no coincide con el publicado" }
+          Expand-Archive ahk.zip -DestinationPath herramientas\ahk
+          Invoke-WebRequest "https://github.com/AutoHotkey/Ahk2Exe/releases/download/$env:AHK2EXE/$env:AHK2EXE.zip" -OutFile ahk2exe.zip
+          if ((Get-FileHash ahk2exe.zip -Algorithm SHA256).Hash -ne $env:AHK2EXE_SHA256) { throw "Ahk2Exe no coincide con el publicado" }
+          Expand-Archive ahk2exe.zip -DestinationPath herramientas\ahk2exe
+
+      - name: Compilar el programa
+        shell: pwsh
+        run: |
+          $a = @('/in', "$env:APP.ahk", '/out', "$env:APP.exe", '/base', 'herramientas\ahk\AutoHotkey64.exe', '/icon', $env:ICONO, '/silent', 'verbose')
+          Start-Process herramientas\ahk2exe\Ahk2Exe.exe -ArgumentList $a -Wait -NoNewWindow
+          if (!(Test-Path "$env:APP.exe")) { throw "No se compiló $env:APP.exe" }
+
+      - name: Guardar el programa sin firmar
+        id: programa
+        uses: actions/upload-artifact@v4
+        with:
+          name: programa
+          path: ${{ env.APP }}.exe
+
+      - name: Firmar el programa
+        if: ${{ inputs.firmar }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROYECTO }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLITICA }}
+          artifact-configuration-slug: programa
+          github-artifact-id: ${{ steps.programa.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: firmado-programa
+
+      - name: Usar el programa firmado adentro del instalador
+        if: ${{ inputs.firmar }}
+        shell: pwsh
+        run: Copy-Item "firmado-programa\$env:APP.exe" "$env:APP.exe" -Force
+
+      - name: Compilar el instalador
+        shell: pwsh
+        run: |
+          $a = @('/in', "$env:APP-Instalador.ahk", '/out', "$env:APP-Instalador.exe", '/base', 'herramientas\ahk\AutoHotkey64.exe', '/icon', $env:ICONO, '/silent', 'verbose')
+          Start-Process herramientas\ahk2exe\Ahk2Exe.exe -ArgumentList $a -Wait -NoNewWindow
+          if (!(Test-Path "$env:APP-Instalador.exe")) { throw "No se compiló $env:APP-Instalador.exe" }
+
+      - name: Guardar el instalador sin firmar
+        id: instalador
+        uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: ${{ env.APP }}-Instalador.exe
+
+      - name: Firmar el instalador
+        if: ${{ inputs.firmar }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ env.SIGNPATH_PROYECTO }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLITICA }}
+          artifact-configuration-slug: instalador
+          github-artifact-id: ${{ steps.instalador.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: firmado-instalador
+
+      - name: Subir a la release
+        if: ${{ inputs.publicar }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ inputs.version }}"
+          $arch = if ("${{ inputs.firmar }}" -eq "true") { "firmado-instalador\$env:APP-Instalador.exe" } else { "$env:APP-Instalador.exe" }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release create $tag --draft --title "$tag" --notes "Borrador: completá la descripción antes de publicar." }
+          gh release upload $tag $arch --clobber

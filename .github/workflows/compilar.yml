@@ -10,9 +10,9 @@ on:
         description: "Versión, igual que en el .ahk (por ejemplo 1.0.0)"
         required: true
       firmar:
-        description: "Firmar con SignPath"
+        description: "Firmar con SignPath (por ahora no: SignPath Foundation no aprobó el pedido)"
         type: boolean
-        default: true
+        default: false
       publicar:
         description: "Subir el instalador a la release (se crea como borrador si no existe)"
         type: boolean

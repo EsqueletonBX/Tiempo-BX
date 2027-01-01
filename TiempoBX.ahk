@@ -2,8 +2,8 @@
 ;@Ahk2Exe-SetProductName Tiempo BX
 ;@Ahk2Exe-SetCompanyName EsqueletonBX
 ;@Ahk2Exe-SetCopyright © 2026 EsqueletonBX
-;@Ahk2Exe-SetFileVersion 1.0.0
-;@Ahk2Exe-SetProductVersion 1.0.0
+;@Ahk2Exe-SetFileVersion 1.1.0
+;@Ahk2Exe-SetProductVersion 1.1.0
 ;@Ahk2Exe-SetOrigFilename TiempoBX.exe
 
 #Requires AutoHotkey v2.0
@@ -38,6 +38,7 @@ class Gfx {
         DllCall("gdiplus\GdiplusStartup", "ptr*", &t := 0, "ptr", si, "ptr", 0)
         this.fam["n"] := this.Familia(["Segoe UI", "Tahoma", "Arial"], &h)
         this.fam["s"] := this.Familia(["Segoe UI Semibold"], &h)
+        this.fam["b"] := this.Familia(["Segoe UI Black"], &hb)       ; «extra negrita»
         this.fam["l"] := this.Familia(["Segoe UI", "Tahoma", "Arial"], &h2)
         this.fam["m"] := this.Familia(["Cascadia Mono", "Consolas", "DejaVu Sans Mono", "Courier New"], &h2)
         this.negrita := !this.fam["s"]
@@ -204,11 +205,20 @@ class Gfx {
     static Recorte(x, y, w, h) => (this.x1 := x, this.y1 := y, this.x2 := x + w, this.y2 := y + h, DllCall("gdiplus\GdipSetClipRect", "ptr", this.g, "float", x, "float", y, "float", w, "float", h, "int", 0))
     static SinRecorte() => (this.Zona(), DllCall("gdiplus\GdipResetClip", "ptr", this.g))
 
+    static grueso := false, letraTam := 1, peso := 1        ; «letra más gruesa», su grosor y «tamaño de la letra»: solo el texto de los menús y botones
     static Fuente(tam, f) {
-        k := tam "|" f
+        ui := f = "n" || f = "s" || f = "l", g := ui && this.grueso, tam := ui ? tam * this.letraTam : tam, k := tam "|" f "|" (g ? this.peso : 0)
         if this.fuentes.Has(k)
             return this.fuentes[k]
-        DllCall("gdiplus\GdipCreateFont", "ptr", this.fam[f], "float", tam, "int", f = "s" && this.negrita ? 1 : 0, "int", 2, "ptr*", &h := 0)
+        ; grosor: 1 semi negrita · 2 negrita · 3 extra negrita (Segoe UI Black; si no está, negrita)
+        fa := this.fam[f], es := f = "s" && this.negrita ? 1 : 0
+        if (g && this.peso = 3 && this.fam["b"])
+            fa := this.fam["b"], es := 0
+        else if (g && (f = "s" || this.peso = 2))
+            fa := f = "s" ? this.fam["s"] : this.fam["n"], es := 1
+        else if g
+            fa := this.fam["s"], es := this.negrita ? 1 : 0
+        DllCall("gdiplus\GdipCreateFont", "ptr", fa, "float", tam, "int", es, "int", 2, "ptr*", &h := 0)
         return this.fuentes[k] := h
     }
     static Formato(al, corta) {
@@ -1117,10 +1127,35 @@ class Rueda {
                 DllCall("Sleep", "uint", 7)
             Sleep(-1)                                       ; atiende la rueda, el mouse y el dibujo
         }
-        this.meta.Clear(), this.anda := false, this.propio := true, App.Refresca(), this.propio := false
+        this.meta.Clear(), this.anda := false, this.Final()
         if !this.fLibera
             this.fLibera := ObjBindMethod(this, "Libera")
-        SetTimer(this.fLibera, -5000)                       ; cinco segundos sin deslizar: se tira la tira
+        SetTimer(this.fLibera, -30000)                       ; cinco segundos sin deslizar: se tira la tira
+    }
+    ; al terminar de deslizar, el dibujo completo de la ventana espera a que quede quieta un momento:
+    ; si llegaba otro giro de la rueda justo mientras se dibujaba, se sentía el tirón (1.2.0)
+    static fFin := 0
+    static Final() {
+        if (App.vista = "ajus" && this.tira && this.tira.ok && App.sucio = "") {
+            if !this.fFin
+                this.fFin := ObjBindMethod(this, "FinYa")
+            SetTimer(this.fFin, -450)
+        } else
+            this.propio := true, App.Refresca(), this.propio := false
+    }
+    static FinYa() {
+        if (this.anda || App.arrastre || App.vista != "ajus")
+            return
+        this.propio := true, App.Refresca(), this.propio := false
+    }
+    ; arrastrar la barra: se copia el pedazo ya dibujado. Si justo había un dibujo pendiente, sale en el acto
+    ; y el próximo movimiento ya copia (antes cada movimiento volvía a dibujar la página entera)
+    static Arrastra() {
+        if this.Muestra("ajus")
+            return
+        this.propio := true, App.Refresca(), this.propio := false
+        if (App.vista = "ajus" && App.hwnd && !App.pintando)
+            DllCall("UpdateWindow", "ptr", App.hwnd)
     }
     static Paso(dt) {                                       ; devuelve si ya quedó en pantalla
         Critical
@@ -1145,16 +1180,16 @@ class Rueda {
     }
     ; ── Ajustes: la página se dibuja entera una vez, y al moverla solo se copia el pedazo que se ve ──
     static Vence() {                                        ; algo cambió: la próxima vez se vuelve a dibujar
-        if this.propio
+        if (this.propio || SubStr(App.presion, 1, 6) = "barra." && App.vista = "ajus")
             return
         if (this.tira && App.vista != "ajus")
             this.Suelta(), SetTimer(ObjBindMethod(Gfx, "Recorta"), -1000)
         if this.tira
             this.tira.ok := false
-        if (App.vista = "ajus" && this.tira) {              ; solo si se está usando: entrar a Ajustes no la arma
+        if (App.vista = "ajus") {                           ; se arma en un momento libre: así el primer giro no se traba
             if !this.fPre
                 this.fPre := ObjBindMethod(this, "Antes")
-            SetTimer(this.fPre, -150)
+            SetTimer(this.fPre, -250)
         }
     }
     ; la tira ocupa varios MB: si no se desliza por un rato, se tira y se devuelve la memoria
@@ -1168,7 +1203,7 @@ class Rueda {
         if (App.vista != "ajus" || App.arrastre)
             return
         if (App.sucio != "" || App.pintando)
-            SetTimer(this.fPre, -150)
+            SetTimer(this.fPre, -250)
         else if this.Puede("ajus")
             this.Prepara()
     }
@@ -1235,7 +1270,7 @@ class Rueda {
         DllCall("ReleaseDC", "ptr", App.hwnd, "ptr", dc)
         if !this.fLibera                                    ; también al arrastrar la barra: si después no se usa, se tira
             this.fLibera := ObjBindMethod(this, "Libera")
-        SetTimer(this.fLibera, -5000)
+        SetTimer(this.fLibera, -30000)
         return true
     }
     static Botones(L, s) {                                  ; los botones se corren junto con el dibujo
@@ -1319,6 +1354,24 @@ class LenguaEn {
         m["Grafito"] := "Graphite"
         m["Más transparente"] := "More transparent"
         m["Más opaco"] := "More opaque"
+        m["Letra predeterminada"] := "Default font"
+        m["La del texto que no tiene otra elegida con el botón Aa"] := "For text that has no other font picked with the Aa button"
+        m["Letra"] := "Font"
+        m["Letra de todo el texto: "] := "Font for all the text: "
+        m["Letra de lo seleccionado: "] := "Font for the selection: "
+        m["Letra de toda la nota: "] := "Font for the whole note: "
+        m["la predeterminada"] := "the default one"
+        m["Letra más gruesa"] := "Bolder text"
+        m["Grosor de la letra"] := "Text weight"
+        m["Probá cuál se lee mejor en tu pantalla"] := "Try which one reads best on your screen"
+        m["Semi negrita"] := "Semibold"
+        m["Negrita"] := "Bold"
+        m["Extra negrita"] := "Extra bold"
+        m["Para leer mejor: el texto normal pasa a semi negrita"] := "Easier to read: normal text becomes semibold"
+        m["Tamaño de la letra"] := "Text size"
+        m["Solo el texto: los botones quedan iguales"] := "Only the text: buttons stay the same"
+        m["Tono del fondo"] := "Background tone"
+        m["Predeterminado usa el de cada material; Grafito, un gris azulado"] := "Default uses each material's own; Graphite, a bluish gray"
         m["Nítido"] := "Sharp"
         m["Suave"] := "Smooth"
         m["Automático"] := "Automatic"
@@ -2078,7 +2131,9 @@ class Cielo {
 
 ; ══════════════════════════ APLICACIÓN ═════════════════════════════
 class App {
-    static nombre := "Tiempo BX", version := "1.0.0", dir := A_AppData "\TiempoBX", interno := "TiempoBX·Principal"
+    static letraGruesa := true, letraTam := 115, letraPeso := 1, letraPesosT := ["Semi negrita", "Negrita", "Extra negrita"]                     ; «letra más gruesa» y «tamaño de la letra» (1.2.0)
+    static letraTams := [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140], letraTamsT := ["80 %", "85 %", "90 %", "95 %", "100 %", "105 %", "110 %", "115 %", "120 %", "125 %", "130 %", "135 %", "140 %"]
+    static nombre := "Tiempo BX", version := "1.1.0", dir := A_AppData "\TiempoBX", interno := "TiempoBX·Principal"
     static vista := "edit", eds := Map(), foco := "", hits := [], hitsN := [], clips := [], sobre := "", presion := ""
     static anim := Map(), scr := Map(), lim := Map(), limV := Map(), pop := 0, dlg := 0, avisoT := "", parpadeo := true, fijada := false
     static activa := true, arrastre := 0, tPrev := 0, cursorI := false, hwnd := 0, maxi := false, mx := 0, my := 0, dt := 16
@@ -2238,6 +2293,9 @@ class App {
     static llaves := Map("avisos", 1, "bandeja", 1, "inicio", 1, "usarUbic", 1, "preguntado", 0, "fijada", 0, "animV", 1)
     static Lee() {
         f := this.dir "\config.ini", L := (k, d) => IniRead(f, "general", k, d)
+        plv := IniRead(f, "general", "pesoLetra", 1), this.letraPeso := IsInteger(plv) ? Max(1, Min(3, Integer(plv))) : 1, Gfx.peso := this.letraPeso
+        tlv := IniRead(f, "general", "tamLetra", 115), this.letraTam := IsInteger(tlv) ? Max(80, Min(140, Integer(tlv))) : 115, this.letraGruesa := IniRead(f, "general", "letraGruesa", 1) = 1
+        Gfx.grueso := this.letraGruesa, Gfx.letraTam := this.letraTam / 100
         this.idioma := L("idioma", ""), Lengua.Pon(this.idioma = "" ? Lengua.Sistema() : this.idioma)
         Tema.motor := L("motor", "Automático"), Tema.motor := Tema.motor = "Windows" || Tema.motor = "Fondo de pantalla" ? Tema.motor : "Automático", Tema.material := L("material", "Acrílico"), Tema.modo := L("tema", "Sistema"), Tema.acento := L("acento", "Ámbar"), Tema.intens := L("intensidad", "Normal"), Tema.tono := L("tono", "") = "Grafito" ? "Grafito" : "Predeterminado"
         Tema.material := Tema.materiales[this.Ind(Tema.materiales, Tema.material, 3)]
@@ -2272,6 +2330,7 @@ class App {
             d["ancho"] := w, d["alto"] := h
         }
         Tema.GuardaVidrio(d)
+        d["letraGruesa"] := this.letraGruesa ? 1 : 0, d["tamLetra"] := this.letraTam, d["pesoLetra"] := this.letraPeso
         for k, v in d
             IniWrite(v, f, "general", k)
     }
@@ -2906,6 +2965,8 @@ class App {
         if (w != 0 && w != 2)
             return
         transicion := this.minimizada || (this.maxi != (w = 2))
+        if (transicion && !this.minimizada && !this.abriendo)       ; maximizó o volvió con Win+flecha o arrastrando
+            this.Vela()
         this.minimizada := false, this.maxi := w = 2, this.pop := 0
         this.Refresca()
         if (transicion && !this.abriendo && !this.pintando && DllCall("IsWindowVisible", "ptr", h))
@@ -2979,14 +3040,16 @@ class App {
         ; (justo al apretar, Windows a veces todavía no lo cuenta como apretado)
         this.sueltos := this.arrastre && !Gfx.BotonAbajo() ? this.sueltos + 1 : 0
         if (this.sueltos >= 2) {
-            this.arrastre := 0, this.presion := "", this.sueltos := 0, this.Suelta1(), DllCall("ReleaseCapture"), this.Refresca()
+            ba := SubStr(this.presion, 1, 6) = "barra.", this.arrastre := 0, this.presion := "", this.sueltos := 0, this.Suelta1(), DllCall("ReleaseCapture"), (ba ? (Rueda.propio := true, this.Refresca(), Rueda.propio := false) : this.Refresca())
             return 0
         }
         if this.sueltos                                     ; la primera vez solo espera: no mueve nada
             return 0
         if this.arrastre {
             this.arrastre.Call(p[1], p[2])
-            if !(this.presion = "barra.ajus" && Rueda.Muestra("ajus"))
+            if (this.presion = "barra.ajus")
+                Rueda.Arrastra()
+            else
                 this.Refresca()
             return 0
         }
@@ -3045,7 +3108,7 @@ class App {
             SetTimer(q.fn, -1)                              ; fuera del mensaje del mouse: puede abrir un cuadro de Windows o cerrar el programa
         else if (q && q.id = id && q.fn)
             q.fn.Call()
-        this.Refresca()
+        (SubStr(id, 1, 6) = "barra.") ? (Rueda.propio := true, this.Refresca(), Rueda.propio := false) : this.Refresca()   ; soltar la barra no cambia la página
         return 0
     }
     static MSuelta(w, l, m, h) {
@@ -3107,13 +3170,33 @@ class App {
         Tema.velo := true, Tema.opaco := true, Tema.Margen(this.hwnd), this.sucio := "todo"
         return true
     }
+    static VelaYa() {                                       ; el fondo liso ya en pantalla, antes de cambiar de tamaño
+        if (this.Vela() && Gfx.g && !this.pintando) {
+            this.pintando := true
+            try
+                this.Renderiza(Gfx.w, Gfx.h)
+            finally
+                this.pintando := false
+            this.PresentaYa()
+        }
+    }
     static Desvela(*) {
         if (!Tema.velo || this.minimizada || DllCall("IsIconic", "ptr", this.hwnd))
             return
-        Tema.velo := false, Tema.opaco := Tema.opacoBase, Tema.Margen(this.hwnd)
+        ; primero se dibuja todo ya listo para el efecto y recién después se cambia el fondo de Windows:
+        ; si no, por un instante Windows mostraba la ventana vacía (solo con el efecto)
+        Tema.velo := false, Tema.opaco := Tema.opacoBase, this.fundido := 1
+        if (Gfx.g && !this.pintando) {
+            this.pintando := true, this.sucio := "todo"
+            try
+                this.Renderiza(Gfx.w, Gfx.h)
+            finally
+                this.pintando := false
+        }
+        Tema.Margen(this.hwnd), this.PresentaYa()
         if !this.fFunde
             this.fFunde := ObjBindMethod(this, "Funde")
-        this.fundido := 1, this.fundT := A_TickCount, this.Refresca(), SetTimer(this.fFunde, -16)
+        this.fundT := A_TickCount, SetTimer(this.fFunde, -16)
     }
     static DesvelaLuego() {
         if !this.fDesvela
@@ -3122,7 +3205,7 @@ class App {
     }
     static fundido := 0, fundT := 0, fFunde := 0
     static Funde(*) {                                       ; el fondo liso se va de a poco y aparece el material de Windows
-        this.fundido := Max(0, 1 - (A_TickCount - this.fundT) / 220), this.Refresca()
+        this.fundido := Max(0, 1 - (A_TickCount - this.fundT) / 380), this.Refresca()
         if (this.fundido > 0)
             SetTimer(this.fFunde, -16)
     }
@@ -3317,6 +3400,8 @@ class App {
     }
     static Estado(n) {                                      ; 6 minimizar · 3 maximizar · 9 restaurar
         this.pop := 0
+        if ((n = 3 || n = 9) && !DllCall("IsIconic", "ptr", this.hwnd))
+            this.VelaYa()                                   ; fondo liso durante el cambio de tamaño: el efecto de Windows aparece después, de a poco
         if (n != 6 && DllCall("IsIconic", "ptr", this.hwnd))
             this.VidrioAntes()
         DllCall("ShowWindow", "ptr", this.hwnd, "int", n)
@@ -4540,7 +4625,7 @@ class App {
         Gfx.Texto("Los datos vienen de Open-Meteo.com (licencia CC BY 4.0). El nombre del lugar de tu ubicación, de OpenStreetMap.", xi + 2, yy + 2, wi, 20, 12, P.texto3, 0, "n", true), yy += 30
         S("Apariencia")
         K("amat", F("Material de la ventana", Tema.material = "Sólido" ? "Tono liso, sin transparencia" : Tema.plano ? (Tema.material = "Acrílico" && Tema.motor = "Automático" && !Tema.SinTransp() ? "Acrílico en gris liso, sin transparencia" : "Tono liso: tu Windows no está mostrando la transparencia") : Tema.falso ? (Papel.Vivo() ? "Vidrio en vivo: se ve lo que hay detrás de la ventana" : "Dibujado por el programa con tu fondo de pantalla") : "Dibujado por Windows"), Tema.materiales, this.Ind(Tema.materiales, Tema.material), ObjBindMethod(this, "PonTema", "material", Tema.materiales))
-        K("aton", F("Color de fondo", Tema.opaco && Tema.P.oscuro ? "El de cada material, o el gris azulado del tema graphite de rustyfiles" : "Se nota en el tema oscuro y con el fondo liso"), Tema.tonos, this.Ind(Tema.tonos, Tema.tono), ObjBindMethod(this, "PonTema", "tono", Tema.tonos))
+        K("aton", F("Tono del fondo", "Predeterminado usa el de cada material; Grafito, un gris azulado"), Tema.tonos, this.Ind(Tema.tonos, Tema.tono), ObjBindMethod(this, "PonTema", "tono", Tema.tonos))
         K("amot", F("Origen del efecto", Tema.motor = "Fondo de pantalla" ? "Todos los materiales, menos Sólido, muestran tu fondo desenfocado" : "Automático elige lo mejor para cada material"), this.origenes, this.Ind(this.origenes, Tema.motor), ObjBindMethod(this, "PonMotor"))
         K("aint", F("Transparencia", Tema.opaco ? "Con este material no cambia nada: el fondo es liso" : "Cuánto se ve lo que hay detrás"), this.intensidades, this.Ind(this.intensidades, Tema.intens), ObjBindMethod(this, "PonTema", "intens", this.intensidades))
         if (Tema.material = "HyperGlass" && !Tema.plano) {   ; HyperGlass: los mismos ajustes que rustyfiles
@@ -4586,6 +4671,10 @@ class App {
         }
         K("azoo", F("Tamaño de la interfaz", "Agranda o achica menús y botones"), ["90 %", "100 %", "110 %", "125 %"], this.Ind(this.zooms, this.escala, 2), ObjBindMethod(this, "PonZoom"))
         K("alet", F("Letra de los menús", "Nítido usa el ClearType de Windows cuando el fondo es liso"), ["Nítido", "Suave"], Gfx.letra = "Suave" ? 2 : 1, ObjBindMethod(this, "PonLetra"))
+        q := F("Letra más gruesa", "Para leer mejor: el texto normal pasa a semi negrita"), this.Llave("agru", xi + wi - 58, q + 20, this.letraGruesa, () => (this.letraGruesa := !this.letraGruesa, Gfx.grueso := this.letraGruesa, this.GuardaCfg(), this.Refresca()))
+        if this.letraGruesa
+            K("agro", F("Grosor de la letra", "Probá cuál se lee mejor en tu pantalla"), this.letraPesosT, this.letraPeso, (i) => (this.letraPeso := i, Gfx.peso := i, this.GuardaCfg(), this.Refresca()))
+        K("alta", F("Tamaño de la letra", "Solo el texto: los botones quedan iguales"), this.letraTamsT, this.Ind(this.letraTams, this.letraTam, 8), (i) => (this.letraTam := this.letraTams[i], Gfx.letraTam := this.letraTam / 100, this.GuardaCfg(), this.Refresca()))
         q := F("Animaciones", "Al minimizar, maximizar y pasar el mouse"), this.Llave("aani", xi + wi - 58, q + 20, this.animV, () => this.AlternaAnim())
         q := F("Siempre visible", "La ventana queda por encima de las demás"), this.Llave("afij", xi + wi - 58, q + 20, this.fijada, () => this.Siempre())
         Gfx.Texto("Hecho por EsqueletonBX con AutoHotkey 2.0.35. No necesitás instalar AutoHotkey para usarlo.", xi + 2, yy + 8, wi, 22, 12, P.texto3), yy += 44
